@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SplitPay Stellar — payment links that split themselves</title>
+<style>
+  :root { --bg:#0b1020; --card:#151b33; --text:#eef1ff; --muted:#9aa6cc; --accent:#ffd166; --accent2:#4cc9f0; }
+  * { box-sizing:border-box; font-family:system-ui,sans-serif; }
+  body { margin:0; background:var(--bg); color:var(--text); }
+  main { max-width:860px; margin:0 auto; padding:32px 20px 64px; }
+  h1 { font-size:2.2rem; margin:0 0 8px; } h1 span { color:var(--accent); }
+  .sub { color:var(--muted); margin:0 0 28px; line-height:1.5; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+  @media (max-width:700px){ .grid{grid-template-columns:1fr;} }
+  .card { background:var(--card); border:1px solid #26305a; border-radius:16px; padding:20px; }
+  .card h2 { margin:0 0 14px; font-size:1.05rem; }
+  label { display:block; color:var(--muted); font-size:.85rem; margin:12px 0 4px; }
+  input { width:100%; padding:10px 12px; border-radius:10px; border:1px solid #2c3766; background:#0e1430; color:var(--text); }
+  button { margin-top:16px; width:100%; padding:12px; border:0; border-radius:10px; background:var(--accent); color:#201600; font-weight:700; cursor:pointer; }
+  button.secondary { background:var(--accent2); color:#04202e; }
+  .row { display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid #232c52; font-size:.95rem; }
+  .row b { color:var(--accent); }
+  .mono { font-family:ui-monospace,monospace; font-size:.78rem; word-break:break-all; color:var(--muted); }
+  #qr { display:flex; justify-content:center; padding:12px 0; }
+  #qr img, #qr canvas { background:#fff; padding:10px; border-radius:12px; }
+  .status { margin-top:14px; font-size:.9rem; line-height:1.5; }
+  .status a { color:var(--accent2); }
+  .badge { display:inline-block; background:#1d2a52; color:var(--accent2); border-radius:999px; padding:2px 10px; font-size:.75rem; margin-left:8px; vertical-align:middle;}
+</style>
+</head>
+<body>
+<main>
+  <h1>Split<span>Pay</span> Stellar <span class="badge">testnet demo</span></h1>
+  <p class="sub">One payment link for the whole team. A fan, customer, or client pays once —
+  the Soroban contract instantly splits it to creator, editor, and platform in the same
+  transaction. No custodian, no spreadsheet, every split verifiable on-chain.</p>
+
+  <div class="grid">
+    <section class="card">
+      <h2>💸 Pay this team</h2>
+      <div id="splitView"><p class="mono">Loading split from contract…</p></div>
+      <label>Amount (testnet XLM)</label>
+      <input id="amount" type="number" value="100" min="1" step="any">
+      <label>Your testnet secret key (demo only — never use a real key)</label>
+      <input id="secret" type="password" placeholder="S… (friendbot-funded testnet account)">
+      <button id="payBtn">Pay &amp; split automatically</button>
+      <div class="status" id="payStatus"></div>
+    </section>
+
+    <section class="card">
+      <h2>🔗 Your payment link &amp; QR</h2>
+      <p class="sub" style="margin:0">Share this link or QR. It opens this page with the amount pre-filled.</p>
+      <div id="qr"></div>
+      <p class="mono" id="linkOut"></p>
+      <h2 style="margin-top:22px">📊 Contract stats</h2>
+      <div id="statsView"><p class="mono">Loading…</p></div>
+      <p class="mono" id="contractOut"></p>
+    </section>
+  </div>
+</main>
+
+<script src="vendor/qrcode.min.js"></script>
+<script src="vendor/stellar-sdk.min.js"></script>
+<script>
+
+// Demo deployment (Stellar testnet). Replace with your own after `npm run deploy`.
+const CONTRACT_ID = new URLSearchParams(location.search).get("contract")
+  || "CCAPJVZH374J62QU4KFHV3YE7OW4TNKQXAEUO6IV5EGWPJ6S7E55PFGY";
+const RPC_URL = "https://soroban-testnet.stellar.org";
+const server = new StellarSdk.rpc.Server(RPC_URL);
+const $ = (id) => document.getElementById(id);
+const short = (a) => a.slice(0, 6) + "…" + a.slice(-6);
+
+$("contractOut").innerHTML =
+  `Contract: <a href="https://stellar.expert/explorer/testnet/contract/${CONTRACT_ID}" target="_blank">${CONTRACT_ID}</a>`;
+
+const params = new URLSearchParams(location.search);
+if (params.get("amount")) $("amount").value = params.get("amount");
+
+function refreshLink() {
+  const url = `${location.origin}${location.pathname}?contract=${CONTRACT_ID}&amount=${$("amount").value}`;
+  $("linkOut").textContent = url;
+  $("qr").innerHTML = "";
+  new QRCode($("qr"), { text: url, width: 180, height: 180 });
+}
+$("amount").addEventListener("input", refreshLink);
+refreshLink();
+
+async function simulate(fn, args = []) {
+  const kp = StellarSdk.Keypair.random();
+  const account = new StellarSdk.Account(kp.publicKey(), "0");
+  const tx = new StellarSdk.TransactionBuilder(account, {
+    fee: "100", networkPassphrase: StellarSdk.Networks.TESTNET,
+  }).addOperation(StellarSdk.Operation.invokeContractFunction({
+    contract: CONTRACT_ID, function: fn, args,
+  })).setTimeout(60).build();
+  const sim = await server.simulateTransaction(tx);
+  return StellarSdk.scValToNative(sim.result.retval);
+}
+
+async function loadSplit() {
+  try {
+    const split = await simulate("get_split");
+    $("splitView").innerHTML = split.map((r) =>
+      `<div class="row"><span class="mono">${short(r.address)}</span><b>${r.bps / 100}%</b></div>`).join("");
+    const [total, count] = await simulate("stats");
+    $("statsView").innerHTML =
+      `<div class="row"><span>Total split</span><b>${Number(total) / 1e7} XLM</b></div>
+       <div class="row"><span>Payments</span><b>${count}</b></div>`;
+  } catch (e) {
+    $("splitView").innerHTML = `<p class="mono">Could not read contract (is CONTRACT_ID deployed?): ${e.message}</p>`;
+  }
+}
+loadSplit();
+
+$("payBtn").onclick = async () => {
+  const status = $("payStatus");
+  try {
+    const kp = StellarSdk.Keypair.fromSecret($("secret").value.trim());
+    const stroops = BigInt(Math.round(Number($("amount").value) * 1e7));
+    status.textContent = "Building transaction…";
+    const account = await server.getAccount(kp.publicKey());
+    let tx = new StellarSdk.TransactionBuilder(account, {
+      fee: "1000000", networkPassphrase: StellarSdk.Networks.TESTNET,
+    }).addOperation(StellarSdk.Operation.invokeContractFunction({
+      contract: CONTRACT_ID, function: "pay",
+      args: [new StellarSdk.Address(kp.publicKey()).toScVal(),
+             StellarSdk.nativeToScVal(stroops, { type: "i128" })],
+    })).setTimeout(120).build();
+    tx = await server.prepareTransaction(tx);
+    tx.sign(kp);
+    const sent = await server.sendTransaction(tx);
+    status.innerHTML = `Sent: <a target="_blank" href="https://stellar.expert/explorer/testnet/tx/${sent.hash}">${short(sent.hash)}</a> — confirming…`;
+    for (let i = 0; i < 30; i++) {
+      const got = await server.getTransaction(sent.hash);
+      if (got.status === "SUCCESS") {
+        status.innerHTML = `✅ Paid &amp; split! <a target="_blank" href="https://stellar.expert/explorer/testnet/tx/${sent.hash}">View transaction</a>`;
+        loadSplit();
+        return;
+      }
+      if (got.status === "FAILED") throw new Error("transaction failed");
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  } catch (e) {
+    status.textContent = "❌ " + e.message;
+  }
+};
+</script>
+</body>
+</html>

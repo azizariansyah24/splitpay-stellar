@@ -1,0 +1,1 @@
+{"dependencies":{"@stellar/stellar-sdk":"^17.5.0"},"description":"SplitPay Stellar — payment links with automatic revenue splitting on Soroban (testnet)","name":"splitpay-stellar","private":true,"scripts":{"demo":"node scripts/demo-pay.mjs","deploy":"node scripts/deploy.mjs","serve":"npx --yes serve frontend -l 3000"},"type":"module","version":"0.1.0"}
